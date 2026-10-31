@@ -26,13 +26,17 @@ static CFBundleRef s_bundle_instance; // NOLINT (cppcoreguidelines-avoid-non-con
 
 namespace
 {
+
+constexpr auto DEFAULT_PATH_BUFFER_SIZE = 16384;
+
 [[maybe_unused]] std::filesystem::path get_home()
 {
     std::filesystem::path res;
 
     const unsigned int uid = getuid();
+    // NOLINTNEXTLINE(concurrency-mt-unsafe)
     const char* home_env = std::getenv("HOME");
-    if (uid != 0 && home_env)
+    if (uid != 0 && home_env != nullptr)
     {
         // Ignore "HOME" if root
         res = home_env;
@@ -42,10 +46,10 @@ namespace
     passwd* pw = nullptr;
     passwd pwd{};
 
-    long buffer_size = sysconf(_SC_GETPW_R_SIZE_MAX);
+    int64_t buffer_size = sysconf(_SC_GETPW_R_SIZE_MAX);
     if (buffer_size < 1)
     {
-        buffer_size = 16384;
+        buffer_size = DEFAULT_PATH_BUFFER_SIZE;
     }
 
     std::vector<char> buffer(buffer_size);
@@ -58,11 +62,11 @@ namespace
         error_code = getpwuid_r(uid, &pwd, buffer.data(), buffer.size(), &pw);
     }
 
-    if (error_code)
+    if (error_code != 0)
         throw std::runtime_error("Failed to get passwd struct");
 
     const char* temp_res = pw->pw_dir;
-    if (!temp_res)
+    if (temp_res == nullptr)
         throw std::runtime_error("User has no home directory");
 
     res = temp_res;
@@ -71,7 +75,7 @@ namespace
 
 [[maybe_unused]] auto get_bundle()
 {
-    if (!s_bundle_instance)
+    if (s_bundle_instance == nullptr)
         s_bundle_instance = CFBundleGetMainBundle();
     return s_bundle_instance;
 }
@@ -142,6 +146,82 @@ namespace
         return canonical_path;
     }
 
+    struct CFReleaser
+    {
+        void operator()(CFTypeRef ref) const
+        {
+            if (ref != nullptr)
+                CFRelease(ref);
+        }
+    };
+
+    using UniqueCFString = std::unique_ptr<std::remove_pointer_t<CFStringRef>, CFReleaser>;
+
+    UniqueCFString make_cf_string(const std::string_view text)
+    {
+        return UniqueCFString{CFStringCreateWithBytes(
+                kCFAllocatorDefault,
+                reinterpret_cast<const UInt8*>(text.data()), // NOLINT (cppcoreguidelines-pro-type-reinterpret-cast)
+                static_cast<CFIndex>(text.size()),
+                kCFStringEncodingUTF8,
+                static_cast<Boolean>(false)
+        )};
+    }
+
+    CFOptionFlags to_alert_level(const IconType icon)
+    {
+        switch (icon)
+        {
+            case IconType::Info:
+            case IconType::Question:
+                return kCFUserNotificationNoteAlertLevel;
+            case IconType::Warning:
+                return kCFUserNotificationCautionAlertLevel;
+            case IconType::Error:
+                return kCFUserNotificationStopAlertLevel;
+        }
+        return kCFUserNotificationPlainAlertLevel;
+    }
+
+    // Buttons for a message box type, in CFUserNotification order (default, alternate, other).
+    // Empty labels are omitted from the alert.
+    struct MessageBoxButtons
+    {
+        std::string_view default_label = "OK";
+        MessageBoxButton default_button = MessageBoxButton::OK;
+        std::string_view alternate_label;
+        MessageBoxButton alternate_button = MessageBoxButton::Cancel;
+        std::string_view other_label;
+        MessageBoxButton other_button = MessageBoxButton::Cancel;
+    };
+
+    MessageBoxButtons get_buttons(const MessageBoxType type)
+    {
+        using enum MessageBoxButton;
+        switch (type)
+        {
+            case MessageBoxType::OK:
+                return {};
+            case MessageBoxType::OKCancel:
+                return {.alternate_label = "Cancel"};
+            case MessageBoxType::YesNo:
+                return {.default_label = "Yes", .default_button = Yes, .alternate_label = "No", .alternate_button = No};
+            case MessageBoxType::YesNoCancel:
+                return {.default_label = "Yes",
+                        .default_button = Yes,
+                        .alternate_label = "No",
+                        .alternate_button = No,
+                        .other_label = "Cancel"};
+            case MessageBoxType::TryAgainContinueCancel:
+                return {.default_label = "Try Again",
+                        .default_button = TryAgain,
+                        .alternate_label = "Continue",
+                        .alternate_button = Continue,
+                        .other_label = "Cancel"};
+        }
+        return {};
+    }
+
 } // namespace
 
 bool run_process(const ProcessCommand& command)
@@ -188,6 +268,82 @@ bool show_file_in_explorer(const std::filesystem::path& path)
     return run_process({.executable = "open", .arguments = {"-R", resolved->string()}});
 }
 
+MessageBoxButton open_message_box(
+        const std::string_view title,
+        const std::string_view message,
+        const MessageBoxType type,
+        const IconType icon
+)
+{
+    const auto fallback = type == MessageBoxType::OK ? MessageBoxButton::OK : MessageBoxButton::Cancel;
+    const auto buttons = get_buttons(type);
+
+    const auto cf_title = make_cf_string(title);
+    const auto cf_message = make_cf_string(message);
+    const auto cf_default = make_cf_string(buttons.default_label);
+    const auto cf_alternate = buttons.alternate_label.empty() ? nullptr : make_cf_string(buttons.alternate_label);
+    const auto cf_other = buttons.other_label.empty() ? nullptr : make_cf_string(buttons.other_label);
+
+    CFOptionFlags response{};
+    const SInt32 result = CFUserNotificationDisplayAlert(
+            0,
+            to_alert_level(icon),
+            nullptr,
+            nullptr,
+            nullptr,
+            cf_title.get(),
+            cf_message.get(),
+            cf_default.get(),
+            cf_alternate.get(),
+            cf_other.get(),
+            &response
+    );
+    if (result != 0)
+    {
+        LOGGER_WARN("Failed to display message box (error {})", result);
+        return fallback;
+    }
+
+    // The low two bits of the response hold the button index; the rest are checkbox/popup flags.
+    switch (response & 0x3U)
+    {
+        case kCFUserNotificationDefaultResponse:
+            return buttons.default_button;
+        case kCFUserNotificationAlternateResponse:
+            return buttons.alternate_button;
+        case kCFUserNotificationOtherResponse:
+            return buttons.other_button;
+        default:
+            return fallback;
+    }
+}
+
+bool open_notification_popup(const std::string_view title, const std::string_view message, const IconType icon)
+{
+    // Pass title and message as script arguments so they never need AppleScript escaping.
+    const bool shown = run_process(
+            {.executable = "osascript",
+             .arguments = {
+                     "-e",
+                     "on run argv",
+                     "-e",
+                     "display notification (item 2 of argv) with title (item 1 of argv)",
+                     "-e",
+                     "end run",
+                     std::string{title},
+                     std::string{message}
+             }}
+    );
+    if (shown)
+    {
+        return true;
+    }
+
+    LOGGER_WARN("No notification backend available, falling back to a message box")
+    open_message_box(title, message, MessageBoxType::OK, icon);
+    return true;
+}
+
 SpinLock Environment::lock;
 
 std::optional<std::string> Environment::get(const std::string& name)
@@ -230,16 +386,16 @@ std::expected<void, std::error_code> Environment::set(const std::string& name, c
     return {};
 }
 
-bool is_debugger_enabled()
+bool is_debugger_connected()
 {
     // Apple QA1361: a traced process has P_TRACED set in its kinfo_proc flags
-    int mib[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
+    std::array<int, 4> mib = {CTL_KERN, KERN_PROC, KERN_PROC_PID, getpid()};
     kinfo_proc info{};
     size_t size = sizeof(info);
-    if (sysctl(mib, std::size(mib), &info, &size, nullptr, 0) != 0)
+    if (sysctl(mib.data(), std::size(mib), &info, &size, nullptr, 0) != 0)
         return false;
 
-    return (info.kp_proc.p_flag & P_TRACED) != 0;
+    return (static_cast<unsigned int>(info.kp_proc.p_flag) & P_TRACED) != 0;
 }
 
 } // namespace portal::os

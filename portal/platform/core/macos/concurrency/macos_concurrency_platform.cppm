@@ -29,15 +29,15 @@ class MacOSThread final : public ThreadBase
 {
 public:
     template<typename F, typename... Args>
-    explicit MacOSThread(const ThreadSpecification& spec, F&& f, Args&&... args) : ThreadBase(spec)
+    explicit MacOSThread(const ThreadProperties& prop, F&& f, Args&&... args) : ThreadBase(prop)
     {
         auto callable = make_callable(std::forward<F>(f), std::forward<Args>(args)...);
 
         thread = std::jthread(
-                [name = spec.name,
-                 affinity = spec.affinity,
-                 priority = spec.priority,
-                 core = spec.core,
+                [name = prop.name,
+                 affinity = prop.affinity,
+                 priority = prop.priority,
+                 core = prop.core,
                  callable = std::move(callable)](std::stop_token st) mutable
                 {
                     set_name(name);
@@ -58,7 +58,7 @@ protected:
             LOGGER_ERROR("Failed to set the thread name with an error: {}", std::generic_category().message(result));
     }
 
-    static void set_affinity(const ThreadAffinity affinity, const uint16_t core)
+    static void set_affinity(const ThreadAffinity affinity, const uint16_t)
     {
         if (affinity == ThreadAffinity::Core || affinity == ThreadAffinity::CoreLean)
             LOGGER_DEBUG("MacOs does not support thread affinity, skipping...");
@@ -67,7 +67,7 @@ protected:
     // TODO: use QOS_CLASS instead?
     static void set_priority(const ThreadPriority priority)
     {
-        int policy;
+        int policy = 0;
         sched_param param{};
 
 

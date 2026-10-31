@@ -42,3 +42,24 @@ set(CMAKE_CXX_FLAGS_RELEASE_INIT "${RELEASE_FLAGS}")
 if(NOT CMAKE_CXX_FLAGS MATCHES "-stdlib=libc\\+\\+")
     string(APPEND CMAKE_CXX_FLAGS " -stdlib=libc++")
 endif()
+
+find_program(_portal_clangxx NAMES ${CMAKE_CXX_COMPILER})
+if(_portal_clangxx)
+    file(REAL_PATH "${_portal_clangxx}" _portal_clangxx)
+    cmake_path(GET _portal_clangxx PARENT_PATH _portal_llvm_bin)
+
+    # Use the archiver matching the compiler; a GNU binutils `ar` on PATH (e.g. Homebrew) would
+    # otherwise be picked up and produce archives the Apple linker rejects.
+    find_program(CMAKE_AR NAMES llvm-ar HINTS "${_portal_llvm_bin}" NO_DEFAULT_PATH)
+    find_program(CMAKE_RANLIB NAMES llvm-ranlib HINTS "${_portal_llvm_bin}" NO_DEFAULT_PATH)
+
+    # Homebrew LLVM installs libc++ under lib/c++, which `clang++ -print-file-name` does not search,
+    # so CMake cannot locate libc++.modules.json for `import std;` on its own.
+    if(NOT CMAKE_CXX_STDLIB_MODULES_JSON)
+        set(_portal_modules_json "${_portal_llvm_bin}/../lib/c++/libc++.modules.json")
+        if(EXISTS "${_portal_modules_json}")
+            cmake_path(NORMAL_PATH _portal_modules_json)
+            set(CMAKE_CXX_STDLIB_MODULES_JSON "${_portal_modules_json}")
+        endif()
+    endif()
+endif()
