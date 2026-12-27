@@ -43,6 +43,12 @@ if(NOT CMAKE_CXX_FLAGS MATCHES "-stdlib=libc\\+\\+")
     string(APPEND CMAKE_CXX_FLAGS " -stdlib=libc++")
 endif()
 
+# llvm::adt propagates -fexperimental-library via INTERFACE_COMPILE_OPTIONS. Set it globally so
+# CMake's synthesized `std` module BMI is built with the same flags as every consumer.
+if(NOT CMAKE_CXX_FLAGS MATCHES "-fexperimental-library")
+    string(APPEND CMAKE_CXX_FLAGS " -fexperimental-library")
+endif()
+
 find_program(_portal_clangxx NAMES ${CMAKE_CXX_COMPILER})
 if(_portal_clangxx)
     file(REAL_PATH "${_portal_clangxx}" _portal_clangxx)

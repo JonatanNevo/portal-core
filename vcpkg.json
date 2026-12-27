@@ -28,6 +28,9 @@
   }, {
     "name" : "ms-gsl",
     "version>=" : "4.2.1"
+  }, {
+    "name" : "glaze",
+    "version>=" : "7.9.0"
   } ],
   "features" : {
     "dev" : {

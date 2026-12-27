@@ -5,10 +5,13 @@
 
 import std;
 import portal.core;
+import portal.serialization.archive;
+
 #include "portal/core/debug_macros.h"
 
 int main()
 {
+    [[maybe_unused]] const portal::serialization::ArchiveObject a;
     try
     {
         PORTAL_ASSERT(false, "ho shit");

@@ -303,4 +303,4 @@ struct formatter<glm::mat4>
     }
 };
 
-}
+} // namespace std
