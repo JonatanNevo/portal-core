@@ -11,9 +11,9 @@ module;
 #include <spdlog/sinks/dist_sink.h>
 #include <spdlog/spdlog.h>
 
+#include "portal/core/debug_macros.h"
 #include "portal/core/log/types.h"
 #include "portal/core/log_macros.h"
-#include "portal/core/debug_macros.h"
 
 module portal.core.log;
 

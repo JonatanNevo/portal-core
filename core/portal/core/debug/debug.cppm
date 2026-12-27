@@ -10,12 +10,12 @@ import portal.core.log;
 
 export namespace portal::debug
 {
+bool print_assert_message(std::string_view message, std::source_location loc = std::source_location::current());
+
 template<typename... Args>
 bool print_assert_message(detail::log_format_string_t<Args...> format, Args&&... args)
 {
-    auto message = std::format(format.fmt, std::make_format_args(std::forward<Args...>(args)...));
-    return print_assert_message(message, format.loc);
+    const auto message = std::vformat(format.fmt, std::make_format_args(std::forward<Args>(args)...));
+    return print_assert_message(std::string_view{message}, format.loc);
 }
-
-bool print_assert_message(std::string_view message, std::source_location loc = std::source_location::current());
-} // namespace portal::debug
+}// namespace portal::debug
